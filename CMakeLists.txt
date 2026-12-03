@@ -48,8 +48,8 @@ endif()
 if (USE_CUDA)
     project(SIMULATeQCD LANGUAGES CXX CUDA)
 
-# Needed by older Deflation-branch profiling targets with CUDA 12.x
-add_compile_definitions(MAXUSEDHALO=4)
+    # Required by profiling targets using the default halo-depth template
+    add_compile_definitions(MAXUSEDHALO=4)
 elseif (USE_HIP_AMD)
     # This will hopefully work in the future
     # project(SIMULATeQCD LANGUAGES CXX HIP)
