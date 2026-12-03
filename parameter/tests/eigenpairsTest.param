@@ -1,0 +1,31 @@
+#
+# eigenpairsTest.param
+#
+# Input file for _eigenpairsTest. Uses the small 8^3x4 configuration so that the Lanczos
+# solver converges quickly; the Lanczos settings are left at their defaults (see
+# taylorMeasurement.h). Keys not used by the eigenpairs test are still required by
+# TaylorMeasurementParameters.
+#
+#      Lattice: Nx Ny Nz Nt
+#        Nodes: Number of nodes per direction
+#      residue: residue for the CG solves in the deflation checks
+#        cgMax: max CG steps
+#    Gaugefile: Configuration to be read in
+# valence_masses: The first mass is used for the deflation checks
+#
+Lattice     = 8 8 8 4
+Nodes       = 1 1 1 1
+beta        = 6.0
+
+use_naik_epsilon = 1
+mu0          = 0.0
+
+residue    = 1e-12
+cgMax       = 20000
+
+seed        = 185727
+Gaugefile   = ../test_conf/gauge12750
+
+num_random_vectors = 1
+valence_masses = 0.079
+operator_ids = 1

@@ -218,9 +218,9 @@ ${prefix} ./_simpleFunctorTest
 
 echo ""
 echo ==========================================================================================================
-echo Running Test: ./_eigenpairTest ../parameter/tests/eigenpairTest.param Nodes="${nodes}"
+echo Running Test: ./_eigenpairsTest ../parameter/tests/eigenpairsTest.param Nodes="${nodes}"
 echo ==========================================================================================================
-${prefix} ./_eigenpairTest ../parameter/tests/eigenpairTest.param Nodes="${nodes}"
+${prefix} ./_eigenpairsTest ../parameter/tests/eigenpairsTest.param Nodes="${nodes}"
 
 if [[ $nodes != "1 1 1 1" ]]
 then
