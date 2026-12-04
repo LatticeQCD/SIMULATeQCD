@@ -1,0 +1,35 @@
+#
+# mdwfResidualMassSelfReference.param -- self-reference regression test of mdwfResidualMass (thin kernel links)
+#
+# Random 6^3 x 8 gauge field with a fixed seed (no configuration file needed), Mobius Ls = 8, point source away from
+# the origin. The raw per-slice correlators along x, y, z, t must agree with the stored reference
+# test_conf/mdwf_mres_selfref_6x6x6x8.txt (made with this program, see its header) to reference_tolerance (relative).
+# A wrong source/sink, midpoint or projector convention changes them at O(1). Run from the build's testing
+# directory after removing the component files of an earlier run (scripts/runTestsMDWF.bash does this):
+#
+#   rm -f mdwfResidualMassSelfReference.dat*; ./mdwfResidualMass ../parameter/tests/mdwfResidualMassSelfReference.param
+#
+Lattice             = 6 6 6 8
+Nodes               = 1 1 1 1
+M5                  = 1.8
+mf                  = 0.1
+b5                  = 1.5
+c_sw                = 0.0
+ls                  = 8
+antiperiodic_t      = 1
+source              = 1 2 3 5
+components          = 0 11
+direction           = spatial
+plateau_min         = 1
+plateau_max         = 3
+smearing            = none
+smear_steps         = 1
+mixed_precision     = 0
+max_iter            = 40000
+precision           = 1e-12
+start               = random
+seed                = 20261203
+measurements_dir    = ./
+output_name         = mdwfResidualMassSelfReference.dat
+reference_file      = ../test_conf/mdwf_mres_selfref_6x6x6x8.txt
+reference_tolerance = 1e-6

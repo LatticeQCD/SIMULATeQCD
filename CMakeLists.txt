@@ -697,6 +697,187 @@ set_SIMULATeQCD_property(stackedSpinorTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "
 SIMULATeQCD_target_compile_definitions(stackedSpinorTest PRIVATE HALODEPTH_4=1 HALODEPTHSPIN_4=1 DOUBLEPREC=1 COMP_R18=1 SINGLEPREC=1 ${ALL_NSTACK} ${ALL_LAYOUTS})
 add_to_compound_SIMULATeQCD_target(tests stackedSpinorTest)
 
+#----------------------------------------------------------------------------------- MOBIUS DOMAIN-WALL FERMIONS (MDWF)
+# Sources in src/experimental/mdwf (overview of programs and tests: src/experimental/mdwf/USERGUIDE.md). The HMC
+# (src/applications, parameter/applications) goes to <build>/applications, the other programs and the tests
+# (src/testing, parameter/tests) to <build>/testing.
+#   make mdwf        programs: HMC, residual mass, measurements, spectra, benchmarks
+#   make mdwftests   test suite; run with scripts/runTestsMDWF.bash from <build>/testing
+# The RHMC/EOFA targets (marked "Remez" in USERGUIDE.md) need GMP and MPFR, see below.
+add_custom_target(mdwf)
+add_custom_target(mdwftests)
+
+# add_mdwf_executable(<target> <mdwf|mdwftests> <compile definitions>): src/testing/main_<target>.cpp, also part of
+# the "tests" compound target.
+FUNCTION(add_mdwf_executable TARGET GROUP)
+    set_SIMULATeQCD_gpu_backend(src/testing/main_${TARGET}.cpp src/spinor/spinorfield.cpp)
+    add_SIMULATeQCD_executable(${TARGET} src/testing/main_${TARGET}.cpp src/spinor/spinorfield.cpp)
+    set_SIMULATeQCD_property(${TARGET} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "testing")
+    SIMULATeQCD_target_compile_definitions(${TARGET} PRIVATE HALODEPTH_2=1 HALODEPTHSPIN_2=1 DOUBLEPREC=1 COMP_R18=1 ${ARGN})
+    add_to_compound_SIMULATeQCD_target(${GROUP} ${TARGET})
+    add_to_compound_SIMULATeQCD_target(tests ${TARGET})
+ENDFUNCTION()
+
+# add_mdwf_application(<target> <compile definitions>): src/applications/main_<target>.cpp, part of "mdwf" and
+# "applications".
+FUNCTION(add_mdwf_application TARGET)
+    set_SIMULATeQCD_gpu_backend(src/applications/main_${TARGET}.cpp src/spinor/spinorfield.cpp)
+    add_SIMULATeQCD_executable(${TARGET} src/applications/main_${TARGET}.cpp src/spinor/spinorfield.cpp)
+    set_SIMULATeQCD_property(${TARGET} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "applications")
+    SIMULATeQCD_target_compile_definitions(${TARGET} PRIVATE HALODEPTH_2=1 HALODEPTHSPIN_2=1 DOUBLEPREC=1 COMP_R18=1 ${ARGN})
+    add_to_compound_SIMULATeQCD_target(mdwf ${TARGET})
+    add_to_compound_SIMULATeQCD_target(applications ${TARGET})
+ENDFUNCTION()
+
+set(MDWF_DEFS NSTACKS_1=1 NSTACKS_8=1 LAYOUT_ALL=1)
+set(MDWF_DEFS_EO NSTACKS_1=1 NSTACKS_8=1 LAYOUT_ALL=1 LAYOUT_EVEN=1 LAYOUT_ODD=1)
+# Even/odd solves in double and single precision (mixed-precision Schur CG), Ls = 8 and 16.
+set(MDWF_DEFS_SOLVE SINGLEPREC=1 NSTACKS_1=1 NSTACKS_8=1 NSTACKS_16=1 LAYOUT_ALL=1 LAYOUT_EVEN=1 LAYOUT_ODD=1)
+# Production programs also take Ls = 24 (DSDR + EOFA HMC, measurements) and Ls = 12 (EOFA HMC without DSDR, measurements).
+set(MDWF_DEFS_SOLVE_LS24 ${MDWF_DEFS_SOLVE} NSTACKS_12=1 NSTACKS_24=1)
+set(MDWF_DEFS_BENCH SINGLEPREC=1 NSTACKS_1=1 NSTACKS_16=1 LAYOUT_ALL=1 LAYOUT_EVEN=1 LAYOUT_ODD=1)
+
+# Programs
+add_mdwf_executable(mdwfResidualMass mdwf ${MDWF_DEFS_SOLVE})
+# Multigrid measurement solves (MDWFMultigridSolver.h, mg_solver = 1): dense coarse solve with cuSOLVER.
+# OFF (default): mdwfMeasure is built exactly as before (mg_solver = 1 stops with an error).
+option(MDWF_MG_CUSOLVER "Build mdwfMeasure with the multigrid solver (links cuSOLVER; default OFF)" OFF)
+set(MDWF_MEASURE_DEFS ${MDWF_DEFS_SOLVE_LS24})
+if (MDWF_MG_CUSOLVER AND USE_CUDA)
+    list(APPEND MDWF_MEASURE_DEFS MDWF_MG_SOLVER=1 MDWF_TWOGRID_CUSOLVER=1)
+endif()
+add_mdwf_executable(mdwfMeasure mdwf ${MDWF_MEASURE_DEFS})
+if (MDWF_MG_CUSOLVER AND USE_CUDA)
+    target_link_libraries(mdwfMeasure CUDA::cusolver)
+    target_link_libraries(_mdwfMeasure CUDA::cusolver)
+endif()
+add_mdwf_executable(mdwfDiracModes mdwf ${MDWF_DEFS_SOLVE})
+add_mdwf_executable(mdwfKernelSpectrum mdwf ${MDWF_DEFS})
+add_mdwf_executable(mdwfSpectralBounds mdwf ${MDWF_DEFS})
+add_mdwf_executable(mdwfOperatorBench mdwf ${MDWF_DEFS_BENCH} NSTACKS_12=1 NSTACKS_24=1)
+add_mdwf_executable(mdwfProfileBench mdwf ${MDWF_DEFS_BENCH})
+# Deflation study: analysis of the HMC's defl_dump and its unit test.
+add_mdwf_executable(mdwfDeflationStep0 mdwf ${MDWF_DEFS_SOLVE_LS24})
+add_mdwf_executable(mdwfDeflationStep0Test mdwftests ${MDWF_DEFS_SOLVE_LS24})
+# Multigrid: two-grid study, single rank. The dense coarse solve uses
+# cuSOLVER; only this study target links it (production code must not depend on it).
+set(MDWF_TWOGRID_DEFS ${MDWF_DEFS_SOLVE_LS24})
+if (USE_CUDA)
+    list(APPEND MDWF_TWOGRID_DEFS MDWF_TWOGRID_CUSOLVER=1)
+endif()
+add_mdwf_executable(mdwfTwoGridStudy mdwf ${MDWF_TWOGRID_DEFS})
+if (USE_CUDA)
+    target_link_libraries(mdwfTwoGridStudy CUDA::cusolver)
+    target_link_libraries(_mdwfTwoGridStudy CUDA::cusolver)
+endif()
+
+# Tests: operator
+add_mdwf_executable(mdwfWilsonKernelNormalizationTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfWilsonKernelTest mdwftests ${MDWF_DEFS_SOLVE})
+add_mdwf_executable(mdwfCloverAbelianFluxTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfMobiusCloverMappingTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfMobiusAdjointMappingTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfMobiusEvenOddTest mdwftests ${MDWF_DEFS_EO})
+add_mdwf_executable(mdwfKernelSmearingTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfEffectiveOperatorTest mdwftests ${MDWF_DEFS_EO})
+# Tests: solvers
+add_mdwf_executable(mdwfMobiusNormalSolveTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfSimultaneousMultiShiftCGTest mdwftests ${MDWF_DEFS})
+# Tests: actions and forces
+add_mdwf_executable(mdwfMobiusRationalActionTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfMobiusFiniteDifferenceTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfMobiusForceContractionTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfMobiusAllLinkForceStorageTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfDeviceForceStorageTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfPauliVillarsActionTest mdwftests ${MDWF_DEFS})
+# Tests: HMC
+add_mdwf_executable(mdwfMobiusHmcConventionTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfSymanzikGaugeForceTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfHmcTrajectoryTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfPauliVillarsHmcTrajectoryTest mdwftests ${MDWF_DEFS})
+add_mdwf_executable(mdwfPauliVillarsMultiscaleTest mdwftests ${MDWF_DEFS})
+
+# MDWF RHMC rational approximations: AlgRemez (src/tools/rational_approx, unchanged) behind the
+# host-only wrapper src/experimental/mdwf/MDWFRemez.cpp. Needs GMP and MPFR. Besides the system paths
+# and CMAKE_PREFIX_PATH, the installation prefixes can be given as GMP_ROOT / MPFR_ROOT (CMake or
+# environment variables) or come from the EasyBuild modules (EBROOTGMP / EBROOTMPFR). Without them
+# only the Remez targets are skipped.
+set(MDWF_GMP_HINTS ${GMP_ROOT} $ENV{GMP_ROOT} $ENV{EBROOTGMP})
+set(MDWF_MPFR_HINTS ${MPFR_ROOT} $ENV{MPFR_ROOT} $ENV{EBROOTMPFR})
+find_path(MDWF_GMP_INCLUDE_DIR gmp.h HINTS ${MDWF_GMP_HINTS} PATH_SUFFIXES include)
+find_path(MDWF_MPFR_INCLUDE_DIR mpf2mpfr.h HINTS ${MDWF_MPFR_HINTS} PATH_SUFFIXES include)
+find_library(MDWF_GMP_LIBRARY gmp HINTS ${MDWF_GMP_HINTS} PATH_SUFFIXES lib lib64)
+find_library(MDWF_MPFR_LIBRARY mpfr HINTS ${MDWF_MPFR_HINTS} PATH_SUFFIXES lib lib64)
+set(MDWF_REMEZ_MISSING "")
+if (NOT MDWF_GMP_INCLUDE_DIR)
+    list(APPEND MDWF_REMEZ_MISSING "GMP header gmp.h")
+endif()
+if (NOT MDWF_MPFR_INCLUDE_DIR)
+    list(APPEND MDWF_REMEZ_MISSING "MPFR header mpf2mpfr.h")
+endif()
+if (NOT MDWF_GMP_LIBRARY)
+    list(APPEND MDWF_REMEZ_MISSING "GMP library libgmp")
+endif()
+if (NOT MDWF_MPFR_LIBRARY)
+    list(APPEND MDWF_REMEZ_MISSING "MPFR library libmpfr")
+endif()
+if (NOT MDWF_REMEZ_MISSING)
+    message(STATUS "MDWF Remez: GMP ${MDWF_GMP_LIBRARY}, MPFR ${MDWF_MPFR_LIBRARY}")
+    add_executable(mdwfRemezTest
+                   src/testing/main_mdwfRemezTest.cpp
+                   src/experimental/mdwf/MDWFRemez.cpp
+                   src/tools/rational_approx/alg_remez.C)
+    target_include_directories(mdwfRemezTest PRIVATE ${MDWF_GMP_INCLUDE_DIR} ${MDWF_MPFR_INCLUDE_DIR}
+                               ${CMAKE_CURRENT_SOURCE_DIR}/src/tools/rational_approx)
+    target_link_libraries(mdwfRemezTest PRIVATE ${MDWF_MPFR_LIBRARY} ${MDWF_GMP_LIBRARY})
+    set_target_properties(mdwfRemezTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "testing")
+
+    # The same two host sources as a static library for the GPU RHMC targets (MDWFRhmcFermionActions.h).
+    # Linked with the plain target_link_libraries signature, which add_SIMULATeQCD_executable also uses.
+    add_library(mdwfRemez STATIC
+                src/experimental/mdwf/MDWFRemez.cpp
+                src/tools/rational_approx/alg_remez.C)
+    target_include_directories(mdwfRemez PRIVATE ${MDWF_GMP_INCLUDE_DIR} ${MDWF_MPFR_INCLUDE_DIR}
+                               ${CMAKE_CURRENT_SOURCE_DIR}/src/tools/rational_approx)
+    target_link_libraries(mdwfRemez ${MDWF_MPFR_LIBRARY} ${MDWF_GMP_LIBRARY})
+    set_target_properties(mdwfRemez PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
+    add_dependencies(mdwftests mdwfRemezTest)
+
+    # Targets with the RHMC strange quark, EOFA, Hasenbusch or DSDR: link the Remez library.
+    # HMC multigrid rescue (MDWFHmcMGRescue.h; runtime switch MDWF_HMC_MG_RESCUE=1, off = bit-identical).
+    # OFF (default): mdwfTwoPlusOneHmcRun is built exactly as before.
+    option(MDWF_HMC_MG_RESCUE "Build mdwfTwoPlusOneHmcRun with the multigrid rescue of stalled light solves (links cuSOLVER)" OFF)
+    set(MDWF_HMC_DEFS ${MDWF_DEFS_SOLVE_LS24})
+    if (MDWF_HMC_MG_RESCUE AND USE_CUDA)
+        list(APPEND MDWF_HMC_DEFS MDWF_HMC_MG_RESCUE=1 MDWF_TWOGRID_CUSOLVER=1)
+    endif()
+    add_mdwf_application(mdwfTwoPlusOneHmcRun ${MDWF_HMC_DEFS})
+    if (MDWF_HMC_MG_RESCUE AND USE_CUDA)
+        target_link_libraries(mdwfTwoPlusOneHmcRun CUDA::cusolver)
+        target_link_libraries(_mdwfTwoPlusOneHmcRun CUDA::cusolver)
+    endif()
+    add_mdwf_executable(mdwfOneFlavorRhmcActionTest mdwftests ${MDWF_DEFS})
+    add_mdwf_executable(mdwfTwoPlusOneHmcTrajectoryTest mdwftests ${MDWF_DEFS})
+    add_mdwf_executable(mdwfEvenOddActionTest mdwftests SINGLEPREC=1 ${MDWF_DEFS_EO})
+    add_mdwf_executable(mdwfEvenOddTwoPlusOneTrajectoryTest mdwftests SINGLEPREC=1 ${MDWF_DEFS_EO})
+    add_mdwf_executable(mdwfAntiperiodicHmcTest mdwftests SINGLEPREC=1 ${MDWF_DEFS_EO})
+    add_mdwf_executable(mdwfHasenbuschTest mdwftests SINGLEPREC=1 ${MDWF_DEFS_EO})
+    # mode = eofa runs Ls = 8 or 16.
+    add_mdwf_executable(mdwfDSDRTest mdwftests ${MDWF_DEFS_SOLVE})
+    foreach(MDWF_RHMC_TARGET mdwfTwoPlusOneHmcRun mdwfOneFlavorRhmcActionTest mdwfTwoPlusOneHmcTrajectoryTest
+                             mdwfEvenOddActionTest mdwfEvenOddTwoPlusOneTrajectoryTest mdwfAntiperiodicHmcTest
+                             mdwfHasenbuschTest mdwfDSDRTest)
+        target_link_libraries(${MDWF_RHMC_TARGET} mdwfRemez)
+        target_link_libraries(_${MDWF_RHMC_TARGET} mdwfRemez)
+    endforeach()
+else()
+    string(REPLACE ";" ", " MDWF_REMEZ_MISSING "${MDWF_REMEZ_MISSING}")
+    message(WARNING "MDWF Remez: not found: ${MDWF_REMEZ_MISSING}. mdwfRemezTest and the MDWF RHMC "
+                    "targets are disabled. Give the installation prefixes with -DCMAKE_PREFIX_PATH=<prefix>, "
+                    "-DGMP_ROOT=<prefix> or -DMPFR_ROOT=<prefix>.")
+endif()
+
 set_SIMULATeQCD_gpu_backend(src/testing/main_taylorMeasurementTest.cpp src/modules/observables/dslashDerivative.cpp src/spinor/spinorfield.cpp)
 add_SIMULATeQCD_executable(taylorMeasurementTest src/testing/main_taylorMeasurementTest.cpp src/modules/dslash/dslash.cpp src/modules/inverter/inverter.cpp 
 src/modules/hisq/hisqSmearing.cpp src/spinor/spinorfield.cpp src/modules/observables/dslashDerivative.cpp)

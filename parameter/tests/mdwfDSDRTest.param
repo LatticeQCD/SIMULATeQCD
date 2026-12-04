@@ -1,0 +1,25 @@
+#
+# mdwfDSDRTest.param
+#
+# DSDR determinant ratio and plaquette + rectangle gauge action (main_mdwfDSDRTest.cpp).
+#
+#        Lattice: Nx Ny Nz Nt
+#          Nodes: single rank only
+#           mode: unit = unit tests on a configuration generated from the unit start,
+#                 eofa = EOFA unit tests on Gaugefile (or a random configuration)
+#             M5: domain-wall height; the DSDR operators are D_W(-M5) + i eps gamma5
+#    dsdr_twists: eps_0 < eps_1 < ... (factors eps_i / eps_(i+1))
+# antiperiodic_t: fermion BCs in time (1 = antiperiodic)
+#       gauge_c1: rectangle coefficient (Iwasaki -0.331), c0 = 1 - 8 c1
+#      precision: CG relative residual
+#      Gaugefile: mode = eofa: NERSC configuration (optional)
+#
+Lattice        = 8 8 8 8
+Nodes          = 1 1 1 1
+mode           = unit
+M5             = 1.8
+dsdr_twists    = 0.02 0.07 0.18 0.5
+antiperiodic_t = 1
+gauge_c1       = -0.331
+precision      = 1e-12
+max_iter       = 100000
