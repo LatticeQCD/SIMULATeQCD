@@ -385,6 +385,43 @@ if (USE_CUDA)
 #
 endif()
 
+#--------------------------------------------------------------------------------------------------SHARED MODULE LIBRARIES
+
+
+# Module sources used by several executables. In the compound targets (make everything, tests, applications, ...) each of
+# these is compiled only once, into an object library Mod_<file name>, which the "_" executables link. The library is
+# compiled with the union of the compile definitions of all executables that use it; this is collected automatically by
+# add_SIMULATeQCD_executable and SIMULATeQCD_target_compile_definitions, and the libraries are created at the end of this
+# file. Single targets (e.g. make rhmc) are unaffected: they still compile these sources themselves with their own
+# definitions. Executables that need unusual instantiations (e.g. half precision or exotic NSTACKS) pass
+# NO_SHARED_MODULES to add_SIMULATeQCD_executable so they don't inflate the libraries for everybody.
+# Currently CUDA only; with HIP the "_" executables compile these sources directly as before.
+set(SIMULATeQCD_SHARED_MODULES
+    src/spinor/spinorfield.cpp
+    src/spinor/eigenpairs.cpp
+    src/modules/dslash/dslash.cpp
+    src/modules/hisq/hisqSmearing.cpp
+    src/modules/hisq/hisqForce.cpp
+    src/modules/inverter/inverter.cpp
+    src/modules/inverter/lanczos.cpp
+    src/modules/rhmc/integrator.cpp
+    src/modules/rhmc/rhmc.cpp
+    src/modules/measureHadrons/measureHadrons.cpp
+    src/modules/observables/dslashDerivative.cpp
+    src/modules/observables/polyakovLoop.cpp
+    src/modules/observables/wilsonLineCorrelator.cpp
+    src/modules/observables/wilsonLineCorrelatorMultiGPU.cpp
+    src/modules/observables/colorElectricCorr.cpp
+    src/modules/observables/colorMagneticCorr.cpp
+    src/modules/observables/topology.cpp
+    src/modules/observables/weinberg.cpp
+    src/modules/observables/blocking.cpp
+    src/modules/gaugeFixing/gfix.cpp
+    src/modules/gaugeFixing/polyakovLoopCorrelator.cpp
+    src/modules/gauge_updates/pureGaugeUpdates.cpp
+    src/modules/hyp/hypSmearing.cpp)
+
+
 #---------------------------------------------------------------------------------------TARGET FUNCTIONS WITH PROPERTIES
 FUNCTION(add_standalone_executable TARGET)
 if (USE_CUDA)
@@ -416,17 +453,39 @@ if (USE_CUDA)
 ENDFUNCTION()
 
 FUNCTION(add_SIMULATeQCD_executable TARGET)
+    cmake_parse_arguments(ARG "NO_SHARED_MODULES" "" "" ${ARGN})
+    set(SOURCES ${ARG_UNPARSED_ARGUMENTS})
+
+    # For the compound target, replace shared module sources by their Mod_ object libraries (see SHARED MODULE LIBRARIES)
+    set(OWN_SOURCES ${SOURCES})
+    set(MODULE_LIBS "")
+    if (USE_CUDA AND NOT ARG_NO_SHARED_MODULES)
+        set(OWN_SOURCES "")
+        foreach(SRC IN LISTS SOURCES)
+            if (SRC IN_LIST SIMULATeQCD_SHARED_MODULES)
+                get_filename_component(MOD ${SRC} NAME_WE)
+                if (NOT "Mod_${MOD}" IN_LIST MODULE_LIBS)
+                    list(APPEND MODULE_LIBS Mod_${MOD})
+                    set_property(GLOBAL APPEND PROPERTY SIMULATeQCD_MODULE_USERS_${MOD} ${TARGET})
+                    set_property(GLOBAL APPEND PROPERTY SIMULATeQCD_MODULES_OF_${TARGET} ${MOD})
+                endif()
+            else()
+                list(APPEND OWN_SOURCES ${SRC})
+            endif()
+        endforeach()
+    endif()
+
     if (USE_CUDA)
-        add_executable(${TARGET} ${ARGN} ${SOURCE_FILES_BASE}) # single target
-        add_executable(_${TARGET} ${ARGN}) # compound target (e.g. in "tests", "applications")
-        
-        target_link_libraries("_${TARGET}" CodeBase)
+        add_executable(${TARGET} ${SOURCES} ${SOURCE_FILES_BASE}) # single target
+        add_executable(_${TARGET} ${OWN_SOURCES}) # compound target (e.g. in "tests", "applications")
+
+        target_link_libraries("_${TARGET}" CodeBase ${MODULE_LIBS})
         set_target_properties(${TARGET} _${TARGET}
             PROPERTIES
             COMPILE_FLAGS "${MPI_COMPILE_FLAGS}" LINK_FLAGS "${MPI_LINK_FLAGS}" CUDA_SEPARABLE_COMPILATION ON)
     elseif (USE_HIP_AMD)
-        add_executable(${TARGET} ${ARGN} ${SOURCE_FILES_BASE}) # single target
-        add_executable(_${TARGET} ${ARGN} ${SOURCE_FILES_BASE}) # single target
+        add_executable(${TARGET} ${SOURCES} ${SOURCE_FILES_BASE}) # single target
+        add_executable(_${TARGET} ${SOURCES} ${SOURCE_FILES_BASE}) # single target
 
 # This might work in the future
 #        add_executable(_${TARGET} ${ARGN}) # compound target (e.g. in "tests", "applications")
@@ -436,8 +495,8 @@ FUNCTION(add_SIMULATeQCD_executable TARGET)
             COMPILE_FLAGS "${MPI_COMPILE_FLAGS}" LINK_FLAGS "${MPI_LINK_FLAGS}" HIP_SEPARABLE_COMPILATION ON LINKER_LANGUAGE CXX HIP_RESOLVE_DEVICE_SYMBOLS ON PUBLIC "-L${ROCM_PATH}/roctracer/lib -lroctracer64 -lroctx64")
 
     elseif (USE_HIP_NVIDIA)
-        add_executable(${TARGET} ${ARGN} ${SOURCE_FILES_BASE}) # single target
-        add_executable(_${TARGET} ${ARGN} ${SOURCE_FILES_BASE}) # single target
+        add_executable(${TARGET} ${SOURCES} ${SOURCE_FILES_BASE}) # single target
+        add_executable(_${TARGET} ${SOURCES} ${SOURCE_FILES_BASE}) # single target
 
 # This might work in the future
 #        add_executable(_${TARGET} ${ARGN}) # compound target (e.g. in "tests", "applications")
@@ -455,6 +514,14 @@ ENDFUNCTION()
 FUNCTION(SIMULATeQCD_target_compile_definitions TARGET)
     target_compile_definitions(${TARGET} ${ARGN} ARCHITECTURE=${ARCHITECTURE} GIT_HASH="${GIT_HASH}")
     target_compile_definitions(_${TARGET} ${ARGN} ARCHITECTURE=${ARCHITECTURE} GIT_HASH="${GIT_HASH}")
+
+    # Add these definitions to the union collected for each shared module library this target uses
+    get_property(MODULES GLOBAL PROPERTY SIMULATeQCD_MODULES_OF_${TARGET})
+    set(DEFINITIONS ${ARGN})
+    list(FILTER DEFINITIONS EXCLUDE REGEX "^(PRIVATE|PUBLIC|INTERFACE)$|^ARCHITECTURE=|^GIT_HASH=")
+    foreach(MOD IN LISTS MODULES)
+        set_property(GLOBAL APPEND PROPERTY SIMULATeQCD_MODULE_DEFINITIONS_${MOD} ${DEFINITIONS})
+    endforeach()
 ENDFUNCTION()
 
 FUNCTION(add_to_compound_SIMULATeQCD_target TARGET1 TARGET2)
@@ -530,13 +597,13 @@ SIMULATeQCD_target_compile_definitions(cudaIpcTest PRIVATE HALODEPTH_1=1 DOUBLEP
 add_to_compound_SIMULATeQCD_target(tests cudaIpcTest)
 
 set_SIMULATeQCD_gpu_backend(src/testing/main_dslashTest.cpp ${SOURCE_FILES_DSLASH})
-add_SIMULATeQCD_executable(dslashTest src/testing/main_dslashTest.cpp ${SOURCE_FILES_DSLASH})
+add_SIMULATeQCD_executable(dslashTest src/testing/main_dslashTest.cpp ${SOURCE_FILES_DSLASH} NO_SHARED_MODULES)
 set_SIMULATeQCD_property(dslashTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "testing")
 SIMULATeQCD_target_compile_definitions(dslashTest PRIVATE HALODEPTH_0=1 HALODEPTHSPIN_0=1 DOUBLEPREC=1 COMP_R18=1 COMP_U3R14=1 COMP_R14=1 SINGLEPREC=1 NSTACKS_1=1 ${ALL_LAYOUTS})
 add_to_compound_SIMULATeQCD_target(tests dslashTest)
 
 set_SIMULATeQCD_gpu_backend(src/testing/main_dslashImagmuTest.cpp ${SOURCE_FILES_DSLASH})
-add_SIMULATeQCD_executable(dslashImagmuTest src/testing/main_dslashImagmuTest.cpp ${SOURCE_FILES_DSLASH})
+add_SIMULATeQCD_executable(dslashImagmuTest src/testing/main_dslashImagmuTest.cpp ${SOURCE_FILES_DSLASH} NO_SHARED_MODULES)
 set_SIMULATeQCD_property(dslashImagmuTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "testing")
 SIMULATeQCD_target_compile_definitions(dslashImagmuTest PRIVATE HALODEPTH_0=1 HALODEPTHSPIN_0=1 DOUBLEPREC=1 COMP_R18=1 COMP_U3R14=1 COMP_R14=1 SINGLEPREC=1 NSTACKS_1=1 ${ALL_LAYOUTS})
 add_to_compound_SIMULATeQCD_target(tests dslashImagmuTest)
@@ -579,7 +646,7 @@ add_to_compound_SIMULATeQCD_target(tests gradientFlowTest)
 
 if (NOT USE_HIP)
 set_SIMULATeQCD_gpu_backend(src/testing/main_half_prec_math_test.cpp src/spinor/spinorfield.cpp )
-add_SIMULATeQCD_executable(halfPrecMathTest src/testing/main_half_prec_math_test.cpp src/spinor/spinorfield.cpp )
+add_SIMULATeQCD_executable(halfPrecMathTest src/testing/main_half_prec_math_test.cpp src/spinor/spinorfield.cpp NO_SHARED_MODULES)
 set_SIMULATeQCD_property(halfPrecMathTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "testing")
 SIMULATeQCD_target_compile_definitions(halfPrecMathTest PRIVATE HALODEPTH_0=1 HALODEPTHSPIN_0=1 DOUBLEPREC=1 SINGLEPREC=1 HALFPREC=1 COMP_R18=1 COMP_U3R14=1 NSTACKS_1=1 ${ALL_LAYOUTS})
 add_to_compound_SIMULATeQCD_target(tests halfPrecMathTest)
@@ -604,7 +671,7 @@ SIMULATeQCD_target_compile_definitions(hbor_single_test PRIVATE HALODEPTH_1=1 DO
 add_to_compound_SIMULATeQCD_target(tests hbor_single_test)
 
 set_SIMULATeQCD_gpu_backend(src/testing/main_hisqForce.cpp ${SOURCE_FILES_DSLASH} src/modules/inverter/inverter.cpp src/modules/hisq/hisqForce.cpp) 
-add_SIMULATeQCD_executable(hisqForce src/testing/main_hisqForce.cpp ${SOURCE_FILES_DSLASH} src/modules/inverter/inverter.cpp src/modules/hisq/hisqForce.cpp) 
+add_SIMULATeQCD_executable(hisqForce src/testing/main_hisqForce.cpp ${SOURCE_FILES_DSLASH} src/modules/inverter/inverter.cpp src/modules/hisq/hisqForce.cpp NO_SHARED_MODULES)
 set_SIMULATeQCD_property(hisqForce PROPERTIES RUNTIME_OUTPUT_DIRECTORY "testing")
 SIMULATeQCD_target_compile_definitions(hisqForce PRIVATE HALODEPTHSPIN_4=1 HALODEPTH_0=1 SINGLEPREC=1 DOUBLEPREC=1 COMP_R18=1 COMP_R14=1 COMP_U3R14=1 NSTACKS_1=1 NSTACKS_12=1 NSTACKS_14=1 ${ALL_LAYOUTS})
 add_to_compound_SIMULATeQCD_target(tests hisqForce)
@@ -647,7 +714,7 @@ add_to_compound_SIMULATeQCD_target(tests inverterTest)
 
 if (NOT USE_HIP)
 set_SIMULATeQCD_gpu_backend(src/testing/main_mixedPrecInverterTest.cpp ${SOURCE_FILES_DSLASH} src/modules/inverter/inverter.cpp) 
-add_SIMULATeQCD_executable(mixedPrecInverterTest src/testing/main_mixedPrecInverterTest.cpp ${SOURCE_FILES_DSLASH} src/modules/inverter/inverter.cpp) 
+add_SIMULATeQCD_executable(mixedPrecInverterTest src/testing/main_mixedPrecInverterTest.cpp ${SOURCE_FILES_DSLASH} src/modules/inverter/inverter.cpp NO_SHARED_MODULES)
 set_SIMULATeQCD_property(mixedPrecInverterTest PROPERTIES RUNTIME_OUTPUT_DIRECTORY "testing")
 SIMULATeQCD_target_compile_definitions(mixedPrecInverterTest PRIVATE HALODEPTH_2=1 HALODEPTHSPIN_4=1 DOUBLEPREC=1 COMP_R18=1 COMP_U3R14=1 COMP_R14=1 HALFPREC=1 SINGLEPREC=1 NSTACKS_1=1 ${ALL_LAYOUTS})
 add_to_compound_SIMULATeQCD_target(tests mixedPrecInverterTest)
@@ -816,7 +883,7 @@ add_to_compound_SIMULATeQCD_target(profilers axpy)
 
 
 set_SIMULATeQCD_gpu_backend(src/profiling/main_triad.cpp src/spinor/spinorfield.cpp)
-add_SIMULATeQCD_executable(triad src/profiling/main_triad.cpp src/spinor/spinorfield.cpp)
+add_SIMULATeQCD_executable(triad src/profiling/main_triad.cpp src/spinor/spinorfield.cpp NO_SHARED_MODULES)
 set_SIMULATeQCD_property(triad PROPERTIES RUNTIME_OUTPUT_DIRECTORY "profiling")
 SIMULATeQCD_target_compile_definitions(triad PRIVATE HALODEPTHSPIN_2=1 HALODEPTH_2=1 SINGLEPREC=1 DOUBLEPREC=1 COMP_R18=1 COMP_R14=1 COMP_U3R14=1 NSTACKS_1=1 NSTACKS_12=1 NSTACKS_14=1 ${ALL_LAYOUTS})
 add_to_compound_SIMULATeQCD_target(profilers triad)
@@ -842,13 +909,13 @@ add_to_compound_SIMULATeQCD_target(profilers cgProf)
 
 if (USE_TILED_MULTIRHS)
 set_SIMULATeQCD_gpu_backend(src/profiling/main_mrhsDSlashProf.cpp src/modules/dslash/dslash.cpp src/spinor/spinorfield.cpp) 
-add_SIMULATeQCD_executable(multiRHSProf src/profiling/main_mrhsDSlashProf.cpp src/modules/dslash/dslash.cpp src/spinor/spinorfield.cpp)
+add_SIMULATeQCD_executable(multiRHSProf src/profiling/main_mrhsDSlashProf.cpp src/modules/dslash/dslash.cpp src/spinor/spinorfield.cpp NO_SHARED_MODULES)
 set_SIMULATeQCD_property(multiRHSProf PROPERTIES RUNTIME_OUTPUT_DIRECTORY "profiling")
 SIMULATeQCD_target_compile_definitions(multiRHSProf PRIVATE HALODEPTH_2=1 HALODEPTHSPIN_4=1 COMP_R18=1 COMP_U3R14=1 SINGLEPREC=1 DOUBLEPREC=1 NSTACKS_1=1 NSTACKS_2=1 NSTACKS_3=1 NSTACKS_4=1 NSTACKS_5=1 NSTACKS_6=1 NSTACKS_8=1 NSTACKS_10=1 NSTACKS_12=1 NSTACKS_15=1 NSTACKS_16=1 ${ALL_NSTACK_BLOCK} LAYOUT_EVEN=1 LAYOUT_ODD=1 GIT_HASH="${GIT_HASH}")
 add_to_compound_SIMULATeQCD_target(profilers multiRHSProf)
 else()
 set_SIMULATeQCD_gpu_backend(src/profiling/main_mrhsDSlashProf.cpp src/modules/dslash/dslash.cpp src/spinor/spinorfield.cpp) 
-add_SIMULATeQCD_executable(multiRHSProf src/profiling/main_mrhsDSlashProf.cpp src/modules/dslash/dslash.cpp src/spinor/spinorfield.cpp)
+add_SIMULATeQCD_executable(multiRHSProf src/profiling/main_mrhsDSlashProf.cpp src/modules/dslash/dslash.cpp src/spinor/spinorfield.cpp NO_SHARED_MODULES)
 set_SIMULATeQCD_property(multiRHSProf PROPERTIES RUNTIME_OUTPUT_DIRECTORY "profiling")
 SIMULATeQCD_target_compile_definitions(multiRHSProf PRIVATE HALODEPTH_2=1 HALODEPTHSPIN_4=1 COMP_R18=1 COMP_U3R14=1 SINGLEPREC=1 NSTACKS_1=1 NSTACKS_4=1 NSTACKS_12=1 NSTACKS_BLOCK_1=1 NSTACKS_BLOCK_2=1 NSTACKS_BLOCK_4=1 LAYOUT_EVEN=1 LAYOUT_ODD=1 GIT_HASH="${GIT_HASH}")
 add_to_compound_SIMULATeQCD_target(profilers multiRHSProf)
@@ -858,7 +925,7 @@ endif()
 
 if (NOT USE_HIP)
 set_SIMULATeQCD_gpu_backend(src/profiling/main_half_prec_dslash_profile.cpp ${SOURCE_FILES_DSLASH}) 
-add_SIMULATeQCD_executable(multiRHSProf_half src/profiling/main_half_prec_dslash_profile.cpp ${SOURCE_FILES_DSLASH}) 
+add_SIMULATeQCD_executable(multiRHSProf_half src/profiling/main_half_prec_dslash_profile.cpp ${SOURCE_FILES_DSLASH} NO_SHARED_MODULES)
 set_SIMULATeQCD_property(multiRHSProf_half PROPERTIES RUNTIME_OUTPUT_DIRECTORY "profiling")
 SIMULATeQCD_target_compile_definitions(multiRHSProf_half PRIVATE HALODEPTH_2=1 HALODEPTHSPIN_4=1 COMP_R18=1 COMP_U3R14=1 COMP_R14=1 SINGLEPREC=1 HALFPREC=1 ${ALL_NSTACK} ${ALL_LAYOUTS})
 add_to_compound_SIMULATeQCD_target(profilers multiRHSProf_half)
@@ -1060,3 +1127,48 @@ endif()
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/test_conf      DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/parameter      DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/scripts        DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+
+
+#-------------------------------------------------------------------------------CREATE THE SHARED MODULE LIBRARIES
+
+
+# Create one object library per shared module source that is used by at least one executable, compiled with the union of
+# the definitions of all its users (see SHARED MODULE LIBRARIES). This has to come after all executables are defined.
+if (USE_CUDA)
+    foreach(SRC IN LISTS SIMULATeQCD_SHARED_MODULES)
+        get_filename_component(MOD ${SRC} NAME_WE)
+        get_property(USERS GLOBAL PROPERTY SIMULATeQCD_MODULE_USERS_${MOD})
+        if (USERS)
+            get_property(DEFINITIONS GLOBAL PROPERTY SIMULATeQCD_MODULE_DEFINITIONS_${MOD})
+            if (DEFINITIONS)
+                list(REMOVE_DUPLICATES DEFINITIONS)
+            endif()
+            add_library(Mod_${MOD} OBJECT ${SRC})
+            target_compile_definitions(Mod_${MOD} PRIVATE
+                ARCHITECTURE=${ARCHITECTURE} ${DEFINITIONS} GIT_HASH="${GIT_HASH}")
+            set_target_properties(Mod_${MOD}
+                PROPERTIES
+                COMPILE_FLAGS "${MPI_COMPILE_FLAGS}" LINK_FLAGS "${MPI_LINK_FLAGS}" CUDA_SEPARABLE_COMPILATION ON)
+        endif()
+    endforeach()
+endif()
+
+
+#--------------------------------------------------------------------------PLAIN `make` POINTS USERS TO `make everything`
+
+
+# Plain `make` (the "all" target) would build every executable twice, once standalone and once as part of the compound
+# targets, which is very slow. Take all targets out of "all" so that only the hint below runs. Named targets such as
+# `make everything`, `make tests` or `make rhmc` are unaffected. Keep this block at the end, after all targets.
+get_property(_all_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+set_target_properties(${_all_targets} PROPERTIES EXCLUDE_FROM_ALL ON)
+
+add_custom_target(use_make_everything ALL
+    COMMAND ${CMAKE_COMMAND} -E echo ""
+    COMMAND ${CMAKE_COMMAND} -E echo "Plain 'make' does not build anything. Use one of:"
+    COMMAND ${CMAKE_COMMAND} -E echo "  make everything        (all executables, fastest way)"
+    COMMAND ${CMAKE_COMMAND} -E echo "  make tests | applications | profilers | examples | tools | experimental"
+    COMMAND ${CMAKE_COMMAND} -E echo "  make <name>            (a single executable, e.g. make rhmc)"
+    COMMAND ${CMAKE_COMMAND} -E echo ""
+    COMMAND ${CMAKE_COMMAND} -E false
+    VERBATIM)
